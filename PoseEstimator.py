@@ -14,6 +14,9 @@ class PoseEstimator(nn.Module):
 
         self.dim_reduce = nn.Sequential(nn.Linear(1024,512), nn.SiLU(), nn.LayerNorm(512), nn.Linear(512, 256), nn.SiLU(), nn.LayerNorm(256), nn.Linear(256,128), nn.SiLU(), nn.LayerNorm(128), nn.Linear(128,64))
         self.final_mlp = nn.Sequential(nn.Linear(25088, 128), nn.SiLU(), nn.LayerNorm(128),nn.Linear(128,7))
+        with torch.no_grad():
+            self.final_mlp[-1].weight *= 0.01
+            self.final_mlp[-1].bias *= 0.01
         self.num_layers = num_layers
         self.layers = nn.ModuleList([AttentionLayer() for i in range(num_layers)])
     def forward(self,images): # B, 2, 3, 224, 224 

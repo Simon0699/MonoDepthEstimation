@@ -10,18 +10,22 @@ class DepthEstimator(nn.Module):
         cfg = timm.data.resolve_model_data_config(self.encoder)
         self.register_buffer("mean", torch.tensor(cfg["mean"]).view(1,3,1,1))
         self.register_buffer("std", torch.tensor(cfg["std"]).view(1,3,1,1))
+        self.sigmoid = nn.Sigmoid()
     def forward(self, x): # (B, 3, 224, 224)
         x = (x - self.mean)/self.std
         out = self.encoder(x)
-        return self.depth_head(out)
+        inv_depth = self.sigmoid(self.depth_head(out))
+        inv_depth = inv_depth * 9.99 + 0.01
+        depth = 1/inv_depth
+        return depth
+
 
 class DepthUNet(nn.Module):
     def __init__(self): 
         super().__init__()
-        self.init_conv = nn.Conv2d(960, 96, 1, 1, 0)
+        self.init_conv = nn.Conv2d(960, 96, 1, 1, 0) # replaces up1_pre 
         self.init_bn = nn.BatchNorm2d(96)
         self.relu = nn.ReLU()
-        self.up1_pre = ConvBlock(96, 96)
         self.up1_post = ConvBlock(256, 96)
 
         self.up2_pre = ConvBlock(96, 64)
@@ -41,7 +45,8 @@ class DepthUNet(nn.Module):
 #torch.Size([15, 80, 28, 28])
 #torch.Size([15, 160, 14, 14])
 #torch.Size([15, 960, 7, 7])
-    def forward(self, x):
+    def forward(self, x): # raw input
+
         out = self.relu(self.init_bn(self.init_conv(x[-1]))) # (B, 96, 7, 7)
         out = torch.nn.functional.interpolate(out, scale_factor = 2, mode = "bilinear") # (B, 96, 14,14)
         out = torch.cat([x[-2], out], dim = 1) # (B, 256, 14, 14)

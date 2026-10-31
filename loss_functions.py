@@ -14,7 +14,8 @@ class Losses(nn.Module):
         cov = Losses.ssim_patchify(images1 * images2) - x_patches * y_patches
         num = (2 * x_patches * y_patches + c1) * (2 * cov + c2)
         denom = (x_patches**2 + y_patches**2 + c1) * (x_var + y_var + c2)
-        return num/denom #B, 3, 224, 224
+        loss = (num/denom) #B, 3, 224, 224
+        return loss.mean(dim = 1) # B, 224, 224 
 
 
 
@@ -37,4 +38,4 @@ class Losses(nn.Module):
       
 
         loss = (xdiff * torch.exp(-image_x_diff.mean(dim = 1))).mean() + (ydiff * torch.exp(-image_y_diff.mean(dim = 1))).mean()
-        return loss
+        return loss # B, 224, 224

@@ -5,7 +5,7 @@ import os
 
 from torchvision.transforms import v2
 class FrameTriple(Dataset):
-    def __init__(self,path_to_data: List[str]):
+    def __init__(self,path_to_data: str):
         tensors = []
         paths = [os.path.join(path_to_data, f) for f in os.listdir(path_to_data)]
         for i in paths:
