@@ -8,12 +8,12 @@ class PoseEstimator(nn.Module):
         name = "facebook/dinov3-vitl16-pretrain-lvd1689m"
         self.dino = AutoModel.from_pretrained(name)
         self.proc = AutoImageProcessor.from_pretrained(name)
-
+        self.dino.requires_grad_(False)
         self.register_buffer("mean", torch.tensor(self.proc.image_mean).view(1,3,1,1))
         self.register_buffer("std", torch.tensor(self.proc.image_std).view(1,3,1,1))
 
         self.dim_reduce = nn.Sequential(nn.Linear(1024,512), nn.SiLU(), nn.LayerNorm(512), nn.Linear(512, 256), nn.SiLU(), nn.LayerNorm(256), nn.Linear(256,128), nn.SiLU(), nn.LayerNorm(128), nn.Linear(128,64))
-        self.final_mlp = nn.Sequential(nn.Linear(25088, 128), nn.SiLU(), nn.LayerNorm(128),nn.Linear(128,7))
+        self.final_mlp = nn.Sequential(nn.Linear(25088, 128), nn.SiLU(), nn.LayerNorm(128),nn.Linear(128,6))
         with torch.no_grad():
             self.final_mlp[-1].weight *= 0.01
             self.final_mlp[-1].bias *= 0.01
@@ -47,7 +47,7 @@ class AttentionLayer(nn.Module):
     def forward(self, fa, fb): # B, 1, 196, 1024
         stacked = torch.cat([fa.squeeze(1),fb.squeeze(1)], dim = 0)
         norm = self.norm1(stacked)
-        stacked = stacked + self.self_attention(norm, norm, norm)[0]
+        stacked = stacked + self.self_attention(norm, norm, norm, need_weights = False)[0]
         stacked = stacked + self.ffn1(self.norm2(stacked))
 
         fa, fb = self.norm3(stacked).chunk(2, dim = 0)
@@ -55,7 +55,7 @@ class AttentionLayer(nn.Module):
         q = torch.cat([fa,fb], dim = 0)
         kv = torch.cat([fb, fa], dim = 0)
 
-        x = self.cross_attention(q, kv, kv)[0]
+        x = self.cross_attention(q, kv, kv, need_weights = False)[0]
         stacked = stacked + x
         stacked = stacked + self.ffn2(self.norm4(stacked))
 

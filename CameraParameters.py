@@ -1,7 +1,4 @@
-import torch 
-from PIL import Image
-import torchvision.transforms.functional as TF
-import os
+import torch
 #rodriguez formula
 def rotation_axis_angle(k, theta, device): # k = (B, 3) theta = (B) radians
     k = k/k.norm(dim = 1, keepdim = True).clamp(min = 1e-8)
@@ -15,8 +12,8 @@ def rotation_axis_angle(k, theta, device): # k = (B, 3) theta = (B) radians
 
 def get_rot_translate(pose: torch.Tensor, device): # (B, 7)
     k = pose[:, 0:3]
-    theta = pose[: ,3]
-    translation = pose[:, 4:]
+    theta = k.norm(dim = 1)
+    translation = pose[:, 3:]
     return rotation_axis_angle(k, theta, device), translation
 
 
@@ -34,16 +31,10 @@ def proj_residuals(camera_parameters, init_rotation_axes, init_angles, init_tran
     proj_points = torch.stack((homr3[0]/homr3[2], homr3[1]/homr3[2]), -1) # B, 25, 2
     loss = ((corner_annotations - proj_points))
     return loss
-def get_camera_params(file, corner_annotations, device): # path to images, (B, 25, 2)\
+def get_camera_params(corner_annotations, device): # (B, 25, 2) corners in 224x224 pixel coords, one row per calibration frame
     lam = 0.01 #damping factor
     lr =  0.1 # learning rate
-    image_tensors = []
-    for i in [os.path.join(file, f) for f in os.listdir(file)]: 
-        t = TF.pil_to_tensor(Image.open(i))
-        image_tensors.append(TF.resize(t, (224,224)))
-    images = torch.stack(image_tensors)
-    # (B, 3, 224, 224)
-    B = images.shape[0]
+    B = corner_annotations.shape[0]
     corner_annotations = corner_annotations.to(device)
     init_rotation_axes = (torch.randn((B, 3), device = device))
     init_angles = (0.1 * torch.ones(B, device = device))

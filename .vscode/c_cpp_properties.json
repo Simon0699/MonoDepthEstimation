@@ -1,0 +1,21 @@
+{
+    "configurations": [
+        {
+            "name": "Win64 MSVC + LibTorch",
+            "includePath": [
+                "${workspaceFolder}/inference",
+                "${env:USERPROFILE}/libs/libtorch/include",
+                "${env:USERPROFILE}/libs/libtorch/include/torch/csrc/api/include",
+                "${env:USERPROFILE}/libs/opencv/build/include"
+            ],
+            "defines": [
+                "USE_DISTRIBUTED",
+                "USE_C10D_GLOO"
+            ],
+            "compilerPath": "C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe",
+            "cppStandard": "c++20",
+            "intelliSenseMode": "windows-msvc-x64"
+        }
+    ],
+    "version": 4
+}
