@@ -44,15 +44,17 @@ class KittiTriple(Dataset):
         root/<date>/<drive>_sync/image_02/data/0000000000.png   (or .jpg from preprocess_kitti.py, detected automatically)
 
     Each item is (frames, K):
-        frames: (3, 3, out, out) float in [0, 1], same layout as FrameTriple (index 1 is the target frame)
-        K:      (3, 3) float intrinsics for these out x out frames
+        frames: (3, 3, height, width) float in [0, 1], same layout as FrameTriple (index 1 is the target frame)
+        K:      (3, 3) float intrinsics for these height x width frames
 
-    Each frame is cut to a square the full height of the image (no aspect distortion) and resized to out x out.
+    Each frame is resized to `height` (aspect ratio kept, so KITTI's 1242x375 becomes ~742x224) and then cut to
+    `width` columns, i.e. nearly the full image width. Both must be multiples of 32 for the encoder.
     Training: random horizontal crop position + random horizontal flip. Otherwise: centre crop, no flip.
-    K is adjusted for the crop/resize/flip, so it differs per sample.
+    K is adjusted for the resize/crop/flip, so it differs per sample.
     """
-    def __init__(self, root: str, split: str = "train", cams = ("l",), out: int = 224, augment: bool = None):
-        self.root, self.out = root, out
+    def __init__(self, root: str, split: str = "train", cams = ("l",), size = (224, 736), augment: bool = None):
+        self.root = root
+        self.height, self.width = size
         self.augment = (split == "train") if augment is None else augment
         self.ext = self._detect_ext(root) # ".png" for the raw download, ".jpg" for the preprocess_kitti.py output
         self.Ks = {} # (date, cam) -> full-resolution 3x3 K, read lazily from calib_cam_to_cam.txt
@@ -106,22 +108,26 @@ class KittiTriple(Dataset):
                               for j in (idx - 1, idx, idx + 1)]) # (3, 3, h, w) uint8
         h, w = frames.shape[-2:]
 
-        x0 = torch.randint(0, w - h + 1, ()).item() if self.augment else (w - h) // 2
-        frames = frames[..., x0:x0 + h] # square crop, full height
-        if h != self.out: # preprocessed JPEGs are already out pixels tall
-            frames = TF.resize(frames, [self.out, self.out], antialias = True)
-        s = self.out / h
+        new_w = w
+        if h != self.height: # preprocessed JPEGs are already `height` pixels tall
+            new_w = round(w * self.height / h)
+            frames = TF.resize(frames, [self.height, new_w], antialias = True)
+        sx, sy = new_w / w, self.height / h # equal up to the rounding of new_w
+        assert new_w >= self.width, f"image is {new_w} px wide after the resize, narrower than width = {self.width}"
+
+        x0 = torch.randint(0, new_w - self.width + 1, ()).item() if self.augment else (new_w - self.width) // 2
+        frames = frames[..., x0:x0 + self.width] # full height, nearly full width
 
         K = self._K(folder.split("/")[0], cam)
-        K[0, 0] *= s
-        K[1, 1] *= s
-        # pixel centres sit at integer coords: a resize by s maps u -> (u + 0.5) * s - 0.5
-        K[0, 2] = (K[0, 2] - x0 + 0.5) * s - 0.5
-        K[1, 2] = (K[1, 2] + 0.5) * s - 0.5
+        K[0, 0] *= sx
+        K[1, 1] *= sy
+        # pixel centres sit at integer coords: a resize by s maps u -> (u + 0.5) * s - 0.5; the crop then shifts u by -x0
+        K[0, 2] = (K[0, 2] + 0.5) * sx - 0.5 - x0
+        K[1, 2] = (K[1, 2] + 0.5) * sy - 0.5
 
         if self.augment and torch.rand(()) < 0.5:
             frames = frames.flip(-1)
-            K[0, 2] = self.out - 1 - K[0, 2]
+            K[0, 2] = self.width - 1 - K[0, 2]
 
         return frames.float() / 255.0, K
 

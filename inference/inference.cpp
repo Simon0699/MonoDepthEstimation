@@ -21,27 +21,38 @@
 
 namespace {
 
-constexpr int kSize = 224;  // the model was exported with a fixed (1, 3, 224, 224) input
+// The model was exported with a fixed (1, 3, 224, 736) input, the size of Dataset.KittiTriple's frames.
+constexpr int kHeight = 224;
+constexpr int kWidth = 736;
 
-// BGR uint8 frame of any size -> (1, 3, 224, 224) float32 RGB in [0, 1].
-// Matches training: process_video.py squashes each frame to 224x224 (no crop) and
-// Dataset.py divides by 255. Mean/std normalization happens inside the model.
+// Largest centered kWidth:kHeight region of a frame (a view into it, no copy). The frame is cropped
+// rather than squashed to that aspect ratio, because squashing distorts the geometry the depth is
+// learned from. A KITTI frame (1242x375) loses only a few columns at each side.
+cv::Mat center_crop(const cv::Mat& frame) {
+    int w = std::min(frame.cols, frame.rows * kWidth / kHeight);
+    int h = std::min(frame.rows, w * kHeight / kWidth);
+    return frame(cv::Rect((frame.cols - w) / 2, (frame.rows - h) / 2, w, h));
+}
+
+// BGR uint8 frame with the model's aspect ratio -> (1, 3, 224, 736) float32 RGB in [0, 1].
+// Matches training: Dataset.py resizes to a height of 224, crops 736 columns and divides by 255.
+// Mean/std normalization happens inside the model.
 torch::Tensor preprocess(const cv::Mat& bgr) {
     cv::Mat resized, rgb;
     // INTER_AREA is the closest OpenCV match to torchvision's antialiased downscale.
-    cv::resize(bgr, resized, cv::Size(kSize, kSize), 0, 0, cv::INTER_AREA);
+    cv::resize(bgr, resized, cv::Size(kWidth, kHeight), 0, 0, cv::INTER_AREA);
     cv::cvtColor(resized, rgb, cv::COLOR_BGR2RGB);
 
     // from_blob wraps rgb's memory without copying; .to() makes an owned copy,
     // so the tensor stays valid after rgb goes out of scope.
-    torch::Tensor hwc = torch::from_blob(rgb.data, {kSize, kSize, 3}, torch::kUInt8);
+    torch::Tensor hwc = torch::from_blob(rgb.data, {kHeight, kWidth, 3}, torch::kUInt8);
     return hwc.permute({2, 0, 1}).unsqueeze(0).to(torch::kFloat32).div_(255.0).contiguous();
 }
 
-// (1, 1, 224, 224) depth tensor -> 224x224 CV_32F Mat that owns its data.
+// (1, 1, 224, 736) depth tensor -> 224x736 CV_32F Mat that owns its data.
 cv::Mat to_mat(const torch::Tensor& depth) {
     torch::Tensor d = depth.squeeze().to(torch::kFloat32).contiguous();
-    return cv::Mat(kSize, kSize, CV_32F, d.data_ptr<float>()).clone();
+    return cv::Mat(kHeight, kWidth, CV_32F, d.data_ptr<float>()).clone();
 }
 
 // Colorize inverse depth so near is bright and far is dark. Depth from self-supervised
@@ -68,18 +79,19 @@ bool is_image(std::string path) {
     return false;
 }
 
-// Runs the model on one frame and returns the side-by-side visualization.
-cv::Mat run_frame(torch::inductor::AOTIModelPackageLoader& model, const cv::Mat& frame, double& ms) {
+// Runs the model on the frame's center crop and returns that crop above its depth map.
+cv::Mat run_frame(torch::inductor::AOTIModelPackageLoader& model, const cv::Mat& full_frame, double& ms) {
+    cv::Mat frame = center_crop(full_frame);
     auto t0 = std::chrono::steady_clock::now();
     std::vector<torch::Tensor> outputs = model.run({preprocess(frame)});
     ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     cv::Mat depth = to_mat(outputs[0]);
     cv::Mat vis;
-    cv::hconcat(frame, colorize(depth, frame.size()), vis);
+    cv::vconcat(frame, colorize(depth, frame.size()), vis);  // wide frames: stack vertically
 
     // Depth at the image center, in the model's (scale-ambiguous) units.
-    float center = depth.at<float>(kSize / 2, kSize / 2);
+    float center = depth.at<float>(kHeight / 2, kWidth / 2);
     char text[96];
     std::snprintf(text, sizeof(text), "%.1f ms  (%.0f fps)   center depth %.2f", ms, 1000.0 / ms, center);
     cv::putText(vis, text, {10, 25}, cv::FONT_HERSHEY_SIMPLEX, 0.6, {0, 0, 0}, 3, cv::LINE_AA);
@@ -105,7 +117,7 @@ int main(int argc, char** argv) {
     std::cout << "Loaded " << model_path << "\n";
 
     // Warm-up run so the first displayed frame isn't paying one-time setup costs.
-    model->run({torch::zeros({1, 3, kSize, kSize})});
+    model->run({torch::zeros({1, 3, kHeight, kWidth})});
 
     const char* window = "Mono depth (q / Esc to quit)";
     cv::namedWindow(window, cv::WINDOW_NORMAL);

@@ -2,7 +2,7 @@
 
 Every image is resized to a height of 224 (width scaled to keep the aspect ratio, ~742 px) and saved as JPEG.
 The calibration files are rewritten so P_rect_* / S_rect_* describe the resized images, so Dataset.KittiTriple
-works on the output folder unchanged (it then crops a 224x224 square and needs no further resize).
+works on the output folder unchanged (it then crops 736 of the ~742 columns and needs no further resize).
 
     python preprocess_kitti.py                                   # training_data/kitti -> training_data/kitti_jpg
     python preprocess_kitti.py --zip                             # also writes training_data/kitti_jpg.zip (for Colab / Drive)
